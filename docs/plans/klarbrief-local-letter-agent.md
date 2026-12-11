@@ -1,5 +1,7 @@
 # Klarbrief: German letters, explained on the laptop
 
+Superseded for this event. The live project is [cup-robot.md](cup-robot.md): drive the robot to a paper cup.
+
 Stage name: **Amtsbrief**. Build name: **Klarbrief**.
 
 Photograph or drop in any German official letter (Jobcenter, Finanzamt, landlord, health insurance, Ausländerbehörde). A fully local agent reads it, explains it in your language, extracts deadlines and required actions, and drafts the German reply. Nothing leaves the laptop.
