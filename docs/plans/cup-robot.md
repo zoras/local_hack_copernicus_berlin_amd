@@ -25,15 +25,35 @@ Every other team will show a chatbot. A robot that rolls up to a cup in the room
 
 Do not turn off the link between the laptop and the Jetson. That link is the robot. Turn off internet, or show Lemonade bound to `127.0.0.1`, and say the frame never left the room.
 
+## How the box is found
+
+`agentic-robot capture` saves one JPEG with the two eyes side by side. Each eye is 640×480, so the file is 1280×480. Cut the left half and throw the right half away. One eye, one cup. Sending the stereo pair to a model makes it see two cups.
+
+The box is computed in OpenCV on that 640×480 image. Gemma does not emit pixel coordinates. A 2B vision model will invent them.
+
+The cup is a light paper cup on a brown wooden floor. On the left-eye image:
+
+1. Convert to HSV. Keep pixels that are bright and low-saturation (white and light gray). Drop the top third of the frame so the ceiling and the laptop stay out.
+2. Take the largest remaining contour. Its bounding box is `(x, y, w, h)`.
+3. If that contour is smaller than about 2% of the eye, there is no cup.
+4. From the box, code fills the three fields the drive table uses:
+   - `horizontal`: center of the box compared with the eye width. Below 0.40 is left, above 0.60 is right, otherwise center.
+   - `distance`: height of the box compared with 480. Under about 0.18 is far. Over about 0.28, and the bottom of the box in the lower part of the eye, is near. Overwrite those two cutoffs once, from a photo taken with the cup sitting where the claw can reach it.
+5. Draw that rectangle on the eye image in the GUI, with the center marked. That picture is what the judges see.
+
+Lemonade still has a job. Crop the box with a little margin and ask Gemma-4-E2B-it one question: is this a paper cup? JSON `{"cup": true}` or `{"cup": false}`. A false answer means the blob was a highlight or a cable, so the loop treats the frame as “no cup” and turns. The model confirms the object. The pixels decide where it is.
+
+If the first real frame shows the white threshold grabbing the whole floor, photograph the empty floor, subtract it, and keep the bright difference. Do not switch to a downloaded detector.
+
 ## Control law
 
-The model does not pick PWM. Small vision models are bad at continuous control and fine at “the cup is left of center.”
+The model does not pick PWM. The box does.
 
 Each cycle:
 
-1. Jetson saves one frame. Laptop fetches it over the LAN.
-2. Lemonade vision returns JSON only: `visible`, `horizontal` (`left` | `center` | `right`), `distance` (`far` | `near` | `here`).
-3. Code maps that to one short drive pulse, then the watchdog is refreshed:
+1. Jetson saves one stereo frame. Laptop keeps the left eye.
+2. OpenCV returns the box, or nothing. Gemma accepts or rejects the crop.
+3. Code maps the box to one short drive pulse, then the watchdog is refreshed:
 
 | Seeing | Command |
 | --- | --- |
@@ -43,9 +63,37 @@ Each cycle:
 | center and far | both sides forward, slow |
 | center and near, or here | stop both tracks, then `grab()` once |
 
-Clamp every command. One second of motion, then look again. If the model call is slow, the 5-second watchdog stopping the robot is a feature. Downscale the frame to about 720p before the call. A 4K image on a big model will eat the demo.
+Clamp every command. One second of motion, then look again. If the model call is slow, the 5-second watchdog stopping the robot is a feature. Gemma only sees the crop, so the call stays small. Keep **Gemma-4-E2B-it**. Do not pull a 23 GB or 37 GB model to draw a better box.
 
-Use a small vision model, not Qwen4-35B and not the 23 GB Qwen3.6, for this loop. Start with **Gemma-4-E2B-it** (`lemonade pull`). One decision in a couple of seconds beats a smarter model that thinks for fifteen. If that model cannot find a white cup on a floor, switch to **Qwen3.5-4B** and stop changing models.
+## How one run works
+
+The person types one sentence. The model does not drive. Code does.
+
+**The sentence:** `Grab the cup.`
+
+That is the only phrase to rehearse. Voice is the same sentence later, if the typed run already works. Raw `drive` commands stay on the Jetson for Mischa. The judges see the sentence.
+
+**What the laptop does after the sentence:**
+
+1. `ssh jetson 'agentic-robot capture'` and copy the JPEG back. Keep the left 640×480.
+2. OpenCV draws one box, or finds nothing. Gemma-4-E2B-it sees only the crop and answers `cup: true` or `cup: false`.
+3. Code writes one log line and one motor pulse, then stops the tracks before the next look. The 5-second watchdog is the safety net if a pulse is left running.
+
+| JSON | Log line the GUI shows | Command, then `stop` after 0.6 s |
+| --- | --- | --- |
+| not visible | I do not see the cup. Turning. | `agentic-robot drive -0.6 0.6` |
+| left | The cup is left. Turning left. | `agentic-robot drive 0.55 0.7` |
+| right | The cup is right. Turning right. | `agentic-robot drive 0.7 0.55` |
+| center, far | The cup is ahead. Driving forward. | `agentic-robot drive 0.6 0.6` |
+| center, near or here | The cup is in reach. Stopping. Closing the claw. | `agentic-robot stop`, then Mischa’s claw close once |
+
+Speeds sit just above the `0.5` dead zone. Below that the daemon treats the motor as stop, and a stall can burn a motor. Eight wheels are still two commands: left track, right track.
+
+Stop the loop after 8 looks, or when the claw has closed, or when anyone hits stop.
+
+**Where the sentence is typed.** GAIA on the HX 370, one tool named `grab_the_cup` that runs the loop above and prints those log lines. That is the screen. If GAIA is not calling the tool by 15:30, run the same loop from `python grab_cup.py` and type the sentence there. The robot behavior does not change.
+
+**Voice, only after a typed success.** Hold a key, speak “Grab the cup,” Lemonade Whisper writes that text into the same box, then the same loop runs. No spoken reply. The robot moving is the reply. Skip voice if the claw close is not done.
 
 ## Demo (60 seconds)
 
@@ -68,11 +116,11 @@ Fake cups in software are useless. The only test is the real cup on the real flo
 
 ## Clock
 
-- **Now–13:30.** Mischa: motors, camera, stop, which API. Someone else: Lemonade pull and one cup photo to JSON. Agree the floor lane and who holds the stop.
-- **13:30–15:00.** The loop drives toward a cup that starts in view. No grab yet.
-- **15:00–16:00.** Centering is reliable. Add the one claw close Mischa already has. Page with the three fields and STOP.
-- **16:00.** Freeze. Two full rehearsals. Fix only what breaks that path.
-- **16:40.** One person talks, one person watches the robot, one person holds the stop.
+- **Until 14:30.** Daemon up. `capture`, `drive 0.6 0.6`, and `stop` work over SSH from the laptop. Lemonade returns JSON for one photo of this cup. Mischa writes down the exact claw-close command.
+- **14:30–15:30.** `python grab_cup.py` runs the table above on the real cup. No GAIA and no voice yet.
+- **15:30–16:15.** Wrap that script as the GAIA tool `grab_the_cup`. Add the claw close. Type `Grab the cup.`
+- **16:15.** Freeze. Two rehearsals of that sentence. Voice only if both rehearsals grabbed the cup.
+- **16:40.** One person types the sentence, one watches the robot, one holds the stop.
 
 ## Cut if it is 15:30 and the robot is not centering
 
