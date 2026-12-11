@@ -6,6 +6,8 @@ The teammate is [mischa-robots](https://github.com/mischa-robots). The body is t
 
 About four hours are left. One behavior, rehearsed on a clear floor.
 
+![The robot: two eye cameras, a front claw, and caterpillar tracks, with the paper cup in front.](robot.jpg)
+
 ## What the robot actually is
 
 From [robot-control](https://github.com/mischa-robots/robot-control) and [agentic-robot](https://github.com/mischa-robots/agentic-robot):
